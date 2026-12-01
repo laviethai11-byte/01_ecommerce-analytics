@@ -1,0 +1,464 @@
+DEFINE
+    MEASURE '__measure'[AOV] = DIVIDE(
+    [Sales Value],
+    [Orders]
+)
+    MEASURE '__measure'[Orders] = CALCULATE(
+    DISTINCTCOUNT(DIM_Orders[order_id]),
+    DIM_Orders[order_status] = "delivered"
+)
+    MEASURE '__measure'[Purchasing Customers] = CALCULATE(
+    DISTINCTCOUNT(
+        DIM_Customer[customer_unique_id]
+    ),
+    DIM_Orders[order_status] = "delivered",
+    CROSSFILTER(
+        DIM_Customer[customer_id],
+        DIM_Orders[customer_id],
+        BOTH
+    )
+)
+// Purchasing Customers = 
+// CALCULATE(
+//     DISTINCTCOUNT(DIM_Customer[customer_unique_id]),
+//     DIM_Orders[order_status] = "delivered"
+// )
+    MEASURE '__measure'[Sales MoM%] = IF(
+    ISBLANK([Sales Previous Month]) || ISBLANK([Sales Value]) || [Sales Previous Month] < 100000
+    ,BLANK()
+    ,DIVIDE(
+        [Sales Value] - [Sales Previous Month],
+        [Sales Previous Month]
+    )
+)
+    MEASURE '__measure'[Sales Previous Month] = CALCULATE(
+    [Sales Value],
+    DATEADD(DIM_Date[Date], -1, MONTH)
+)
+    MEASURE '__measure'[Sales Value] = CALCULATE(
+    SUM(FACT_OrderItems[price]),
+    DIM_Orders[order_status] = "delivered"
+
+)
+    MEASURE '__measure'[Orders PM] = CALCULATE(
+    [Orders],
+    DATEADD(DIM_Date[Date], -1, MONTH)
+)
+    MEASURE '__measure'[Orders MoM %] = IF(
+    ISBLANK([Orders]) || ISBLANK([Orders PM]) || [Orders PM] < 1000
+    ,BLANK()
+    ,DIVIDE(
+        [Orders] - [Orders PM],
+        [Orders PM]
+    )
+)
+    MEASURE '__measure'[AOV PM] = CALCULATE(
+    [AOV],
+    DATEADD(DIM_Date[Date], -1, MONTH)
+)
+    MEASURE '__measure'[AOV MoM %] = IF(
+    ISBLANK([AOV]) || ISBLANK([AOV PM]) || [AOV PM] < 100
+    ,BLANK()
+    ,DIVIDE(
+        [AOV] - [AOV PM],
+        [AOV PM]
+    )
+)
+    MEASURE '__measure'[Sales YoY %] = VAR CurrentSales = [Sales Value]
+VAR PreviousSales = [Sales PY]
+VAR MinimumBaseline = 100000
+
+RETURN
+IF(
+    ISBLANK(CurrentSales)
+        || ISBLANK(PreviousSales)
+        || PreviousSales < MinimumBaseline,
+    BLANK(),
+    DIVIDE(
+        CurrentSales - PreviousSales,
+        PreviousSales
+    )
+)
+    MEASURE '__measure'[Orders YoY %] = VAR _OrdersPriorYear =
+	CALCULATE(
+		[Orders],
+		DATEADD(DIM_Date[Date], -1, YEAR)
+	)
+RETURN
+	IF(
+        ISBLANK([Orders]) || ISBLANK(_OrdersPriorYear) || _OrdersPriorYear < 1000
+        ,BLANK()
+        ,DIVIDE([Orders] - _OrdersPriorYear, _OrdersPriorYear)
+    )
+    MEASURE '__measure'[AOV YoY %] = VAR _AOVPriorYear =
+	CALCULATE(
+		[AOV],
+		DATEADD(DIM_Date[Date], -1, YEAR)
+	)
+RETURN
+	IF(
+        ISBLANK([AOV]) || ISBLANK(_AOVPriorYear) || _AOVPriorYear < 100
+        ,BLANK()
+        ,DIVIDE([AOV] - _AOVPriorYear, _AOVPriorYear)
+    )
+    MEASURE '__measure'[item_Orders] = CALCULATE(
+    DISTINCTCOUNT(FACT_OrderItems[order_id]),
+    DIM_Orders[order_status] = "delivered"
+)
+    MEASURE '__measure'[item_AOV] = DIVIDE(
+    [Sales Value],
+    [item_Orders]
+)
+    MEASURE '__measure'[Sales PY] = CALCULATE(
+    [Sales Value],
+    SAMEPERIODLASTYEAR(DIM_Date[Date])
+)
+    MEASURE '__measure'[Sales Value Avg Product] = AVERAGEX(
+    VALUES(DIM_Product[product_category_name_english])
+    ,CALCULATE([Sales Value])
+)
+    MEASURE '__measure'[item_Orders YoY %] = VAR _OrdersPriorYear =
+	CALCULATE(
+		[item_Orders],
+		DATEADD(DIM_Date[Date], -1, YEAR)
+	)
+RETURN
+	IF(
+        ISBLANK([item_Orders]) || ISBLANK(_OrdersPriorYear) || _OrdersPriorYear < 1000
+        ,BLANK()
+        ,DIVIDE([item_Orders] - _OrdersPriorYear, _OrdersPriorYear)
+    )
+    MEASURE '__measure'[Orders per Customer] = DIVIDE(
+    [Orders],
+    [Purchasing Customers]
+)
+    MEASURE '__measure'[Revenue per Customer] = DIVIDE(
+    [Sales Value],
+    [Purchasing Customers]
+)
+    MEASURE '__measure'[Customer Frequency Share %] = DIVIDE(
+    [Purchasing Customers],
+    CALCULATE(
+        [Purchasing Customers],
+        REMOVEFILTERS(DIM_CustomerFrequency[Frequency Group])
+    )
+)
+    MEASURE '__measure'[New Customers] = VAR PeriodStart = MIN(DIM_Date[Date])
+VAR PeriodEnd = MAX(DIM_Date[Date])
+RETURN
+CALCULATE(
+    DISTINCTCOUNT(DIM_Customer[customer_unique_id]),
+    DIM_Orders[order_status] = "delivered",
+    FILTER(
+        DIM_Customer,
+        NOT ISBLANK(DIM_Customer[First Purchase Date])
+            && DIM_Customer[First Purchase Date] >= PeriodStart
+            && DIM_Customer[First Purchase Date] < PeriodEnd + 1
+    )
+)
+    MEASURE '__measure'[Returning Customers] = VAR PeriodStart =
+    MIN(DIM_Date[Date])
+
+VAR ActiveCustomers =
+    CALCULATETABLE(
+        VALUES(DIM_Customer[customer_unique_id]),
+        DIM_Orders[order_status] = "delivered",
+        CROSSFILTER(
+            DIM_Customer[customer_id],
+            DIM_Orders[customer_id],
+            BOTH
+        )
+    )
+
+VAR HistoricalCustomers =
+    CALCULATETABLE(
+        VALUES(DIM_Customer[customer_unique_id]),
+        FILTER(
+            ALL(DIM_Customer),
+            NOT ISBLANK(DIM_Customer[First Purchase Date])
+            && DIM_Customer[First Purchase Date] < PeriodStart
+        )
+    )
+
+RETURN
+    COUNTROWS(
+        INTERSECT(
+            ActiveCustomers,
+            HistoricalCustomers
+        )
+    )
+    MEASURE '__measure'[Returning Customer Rate] = DIVIDE(
+    [Returning Customers],
+    [Purchasing Customers]
+)
+    MEASURE '__measure'[Customer Classification Difference] = [Purchasing Customers]
+    - [New Customers]
+    - [Returning Customers]
+    MEASURE '__measure'[Repeated Customer Rate] = var _repeated = 
+    CALCULATE(
+            [Purchasing Customers]
+            ,DIM_CustomerFrequency[OrderCount] >1
+    )
+var _total = 
+    CALCULATE(
+            [Purchasing Customers]
+            ,REMOVEFILTERS(DIM_CustomerFrequency[OrderCount])
+    )
+RETURN
+    _repeated/_total
+    MEASURE '__measure'[Segment Customers] = CALCULATE(
+    COUNTROWS(DIM_CustomerValue),
+    DIM_CustomerValue[CustomerRevenue] > 0
+)
+    MEASURE '__measure'[Segment Revenue] = SUM(DIM_CustomerValue[CustomerRevenue])
+    MEASURE '__measure'[Segment Revenue Contribution %] = DIVIDE(
+    [Segment Revenue],
+    CALCULATE(
+        [Segment Revenue],
+        REMOVEFILTERS(
+            DIM_CustomerValue[Customer Value Segment (Revenue)]
+        )
+    )
+)
+    MEASURE '__measure'[Segment Revenue per Customer] = DIVIDE(
+    [Segment Revenue],
+    [Segment Customers]
+)
+    MEASURE '__measure'[Segment Customer Contribution %] = DIVIDE(
+    [Segment Customers],
+    CALCULATE(
+        [Segment Customers],
+        REMOVEFILTERS(
+            DIM_CustomerValue[Customer Value Segment (Revenue)]
+        )
+    ))
+    MEASURE '__measure'[Sales YoY Avg Product] = AVERAGEX(
+    VALUES(DIM_Product[product_category_name_english])
+    ,CALCULATE([Sales YoY %])
+)
+    MEASURE '__measure'[Onetime Customer Rate] = var _repeated = 
+    CALCULATE(
+            [Purchasing Customers]
+            ,DIM_CustomerFrequency[OrderCount] = 1
+    )
+var _total = 
+    CALCULATE(
+            [Purchasing Customers]
+            ,REMOVEFILTERS(DIM_CustomerFrequency[OrderCount])
+    )
+RETURN
+    _repeated/_total
+    MEASURE '__measure'[Segment Revenue Contribution % Repeat] = var _value = CALCULATE(
+        [Segment Revenue]
+        ,DIM_CustomerFrequency[OrderCount] > 1
+)
+var _total = CALCULATE(
+        [Segment Revenue],
+        REMOVEFILTERS(
+            DIM_CustomerValue[Customer Value Segment (Revenue)]
+        )
+    )
+return
+    DIVIDE(_value,_total)
+    MEASURE '__measure'[Delivery Ontime] = CALCULATE(
+    COUNT(DIM_Orders[order_id])
+    ,DIM_Orders[delivery status] = "01.Ontime"
+)
+    MEASURE '__measure'[Delivery Late] = CALCULATE(
+    COUNT(DIM_Orders[order_id])
+    ,DIM_Orders[delivery status] = "02.Late"
+)
+    MEASURE '__measure'[Delivery Late %] = IF(ISBLANK([Orders]) || ISBLANK([Delivery Late]),BLANK(),DIVIDE([Delivery Late],[Orders]))
+    MEASURE '__measure'[Review Score] = AVERAGEX(
+    VALUES(FACT_Reviews[review_id])
+    ,CALCULATE(AVERAGE(FACT_Reviews[review_score]))
+)
+    MEASURE '__measure'[Review] = CALCULATE(COUNT(FACT_Reviews[review_id]))
+    MEASURE '__measure'[Delivery None] = CALCULATE(
+    COUNT(DIM_Orders[order_id])
+    ,DIM_Orders[delivery status] = "00.Not Delivered"
+)
+    MEASURE '__measure'[Delivery Ontime %] = IF(ISBLANK([Orders]) || ISBLANK([Delivery Ontime]),BLANK(),DIVIDE([Delivery Ontime],[Orders]))
+    MEASURE '__measure'[Repeated Customer] = var _repeated = 
+    CALCULATE(
+            [Purchasing Customers]
+            ,DIM_CustomerFrequency[OrderCount] >1
+    )
+var _total = 
+    CALCULATE(
+            [Purchasing Customers]
+            ,REMOVEFILTERS(DIM_CustomerFrequency[OrderCount])
+    )
+RETURN
+    _repeated
+    MEASURE '__measure'[Sales 2017 YTD] = CALCULATE(
+    [Sales Value],
+    REMOVEFILTERS(DIM_Date),
+    DATESBETWEEN(
+        DIM_Date[Date],
+        DATE(2017, 1, 1),
+        DATE(2017, 7, 31)
+    )
+)
+    MEASURE '__measure'[Sales 2018 YTD] = CALCULATE(
+    [Sales Value],
+    REMOVEFILTERS(DIM_Date),
+    DATESBETWEEN(
+        DIM_Date[Date],
+        DATE(2018, 1, 1),
+        DATE(2018, 7, 31)
+    )
+)
+    MEASURE '__measure'[Sales Growth %] = DIVIDE(
+    [Sales 2018 YTD] - [Sales 2017 YTD],
+    [Sales 2017 YTD]
+)
+    MEASURE '__measure'[Growing Categories] = COUNTROWS(
+    FILTER(
+        VALUES(DIM_Product[product_category_name_english]),
+        [Sales Growth %] >= 0.20
+            && [Sales 2017 YTD] >= 50000
+            
+    )
+)
+    MEASURE '__measure'[Order 2018 YTD] = CALCULATE(
+    [item_Orders],
+    REMOVEFILTERS(DIM_Date),
+    DATESBETWEEN(
+        DIM_Date[Date],
+        DATE(2018, 1, 1),
+        DATE(2018, 7, 31)
+    )
+)
+    MEASURE '__measure'[Sales Growth Value] = [Sales 2018 YTD] - [Sales 2017 YTD]
+    MEASURE '__measure'[Sales Growth Contribution % | Product] = DIVIDE(
+    [Sales Growth Value],
+    CALCULATE(
+        [Sales Growth Value],
+        REMOVEFILTERS(
+            DIM_Product[product_category_name_english]
+        )
+    )
+)
+    MEASURE '__measure'[Category Opportunity Group] = VAR SalesPY = [Sales 2017 YTD]
+VAR SalesCY = [Sales 2018 YTD]
+VAR Growth = [Sales Growth %]
+
+RETURN
+SWITCH(
+    TRUE(),
+    ISBLANK(SalesCY) || SalesCY <= 0,
+        "No Current Sales",
+
+    SalesPY >= 50000 && Growth >= 0.20,
+        "01.Growth Leaders",
+
+    SalesPY < 50000
+        && SalesCY >= 30000
+        && Growth >= 0.50,
+        "02.Emerging Opportunities",
+
+    SalesPY >= 50000
+        && Growth >= 0
+        && Growth < 0.20,
+        "03.Mature / Stable",
+
+    SalesPY >= 50000 && Growth < 0,
+        "04.Declining",
+
+    "05.Other / Insufficient Scale"
+)
+    MEASURE '__measure'[Sales Growth Value | Avg State] = AVERAGEX(
+    VALUES(DIM_Customer[customer_state])
+    ,CALCULATE([Sales Growth Value])
+)
+    MEASURE '__measure'[Sales Growth Value | Avg Product] = AVERAGEX(
+    VALUES(DIM_Product[product_category_name_english])
+    ,CALCULATE([Sales Growth Value])
+)
+    MEASURE '__measure'[Sales Growth Contribution % | State] = DIVIDE(
+    [Sales Growth Value],
+    CALCULATE(
+        [Sales Growth Value],
+        REMOVEFILTERS(
+            DIM_Customer[customer_state]
+        )
+    )
+)
+    MEASURE '__measure'[Growth Markets] = COUNTROWS(
+    FILTER(
+        VALUES(DIM_Customer[customer_state]),
+        [Sales Growth %] >= 0.10
+            && [Sales 2017 YTD] >= 100000
+    )
+)
+    MEASURE '__measure'[Sales Growth % | Avg State] = AVERAGEX(
+    VALUES(DIM_Customer[customer_state])
+    ,CALCULATE([Sales Growth %])
+)
+    MEASURE '__measure'[Segment Action] = SWITCH(TRUE()
+    ,SELECTEDVALUE(DIM_CustomerValue[Customer Value Segment (Revenue)]) = "01.High Value","Explore premium customer engagement"
+    ,SELECTEDVALUE(DIM_CustomerValue[Customer Value Segment (Revenue)]) = "02.Upper-Mid Value","Investigate second-purchase incentives"
+    ,SELECTEDVALUE(DIM_CustomerValue[Customer Value Segment (Revenue)]) = "03.Mid Value","Test cross-selling and repeat purchase campaigns"
+    ,SELECTEDVALUE(DIM_CustomerValue[Customer Value Segment (Revenue)]) = "04.Low Value","Explore low-cost engagement approaches"
+)
+
+EVALUATE
+    SUMMARIZECOLUMNS(
+        "AOV", [AOV],
+        "Orders", [Orders],
+        "Purchasing Customers", [Purchasing Customers],
+        "Sales MoM%", [Sales MoM%],
+        "Sales Previous Month", [Sales Previous Month],
+        "Sales Value", [Sales Value],
+        "Orders PM", [Orders PM],
+        "Orders MoM %", [Orders MoM %],
+        "AOV PM", [AOV PM],
+        "AOV MoM %", [AOV MoM %],
+        "Sales YoY %", [Sales YoY %],
+        "Orders YoY %", [Orders YoY %],
+        "AOV YoY %", [AOV YoY %],
+        "item_Orders", [item_Orders],
+        "item_AOV", [item_AOV],
+        "Sales PY", [Sales PY],
+        "Sales Value Avg Product", [Sales Value Avg Product],
+        "item_Orders YoY %", [item_Orders YoY %],
+        "Orders per Customer", [Orders per Customer],
+        "Revenue per Customer", [Revenue per Customer],
+        "Customer Frequency Share %", [Customer Frequency Share %],
+        "New Customers", [New Customers],
+        "Returning Customers", [Returning Customers],
+        "Returning Customer Rate", [Returning Customer Rate],
+        "Customer Classification Difference", [Customer Classification Difference],
+        "Repeated Customer Rate", [Repeated Customer Rate],
+        "Segment Customers", [Segment Customers],
+        "Segment Revenue", [Segment Revenue],
+        "Segment Revenue Contribution %", [Segment Revenue Contribution %],
+        "Segment Revenue per Customer", [Segment Revenue per Customer],
+        "Segment Customer Contribution %", [Segment Customer Contribution %],
+        "Sales YoY Avg Product", [Sales YoY Avg Product],
+        "Onetime Customer Rate", [Onetime Customer Rate],
+        "Segment Revenue Contribution % Repeat", [Segment Revenue Contribution % Repeat],
+        "Delivery Ontime", [Delivery Ontime],
+        "Delivery Late", [Delivery Late],
+        "Delivery Late %", [Delivery Late %],
+        "Review Score", [Review Score],
+        "Review", [Review],
+        "Delivery None", [Delivery None],
+        "Delivery Ontime %", [Delivery Ontime %],
+        "Repeated Customer", [Repeated Customer],
+        "Sales 2017 YTD", [Sales 2017 YTD],
+        "Sales 2018 YTD", [Sales 2018 YTD],
+        "Sales Growth %", [Sales Growth %],
+        "Growing Categories", [Growing Categories],
+        "Order 2018 YTD", [Order 2018 YTD],
+        "Sales Growth Value", [Sales Growth Value],
+        "Sales Growth Contribution % | Product", [Sales Growth Contribution % | Product],
+        "Category Opportunity Group", [Category Opportunity Group],
+        "Sales Growth Value | Avg State", [Sales Growth Value | Avg State],
+        "Sales Growth Value | Avg Product", [Sales Growth Value | Avg Product],
+        "Sales Growth Contribution % | State", [Sales Growth Contribution % | State],
+        "Growth Markets", [Growth Markets],
+        "Sales Growth % | Avg State", [Sales Growth % | Avg State],
+        "Segment Action", [Segment Action]
+    )
